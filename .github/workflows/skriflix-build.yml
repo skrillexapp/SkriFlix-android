@@ -67,6 +67,8 @@ jobs:
           cp -r /tmp/skriflix ./skriflix
           sudo apt-get update -qq && sudo apt-get install -y -qq python3-pil
           python3 skriflix/apply_branding.py
+        env:
+          SKRIFLIX_GATE_TOKEN: ${{ secrets.SKRIFLIX_GATE_TOKEN }}
 
       - name: Setup Java
         if: ${{ github.event_name == 'workflow_dispatch' || steps.check_rel.outputs.exists == 'false' }}
@@ -132,7 +134,7 @@ jobs:
         run: |
           REL_TAG="${{ steps.check_rel.outputs.rel_tag }}"
           VER="${{ steps.resolve.outputs.full_version }}"
-          NOTES=$(printf '• Nuevo inicio animado con el logo oficial de SkriFlix\n• Servidor local exclusivo (sin opciones para cambiar o configurar servidor)\n• Pantalla "Servidor no disponible" con botón Reintentar e indicaciones de conexión al Wi-Fi SkriFlix')
+          NOTES=$(printf '• Seguridad mejorada: conexión exclusiva autenticada con el servidor SkriFlix\n• Logo animado de inicio y pantalla "Servidor no disponible" mejorada')
           if gh release view "$REL_TAG" --repo "${{ github.repository }}" >/dev/null 2>&1; then
             gh release upload "$REL_TAG" build/publish/* --repo "${{ github.repository }}" --clobber
           else
