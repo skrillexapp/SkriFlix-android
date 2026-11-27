@@ -32,6 +32,9 @@ object SkriFlixUpdater {
     @Volatile
     private var checkedThisSession = false
 
+    @Volatile
+    private var inFlight = false
+
     data class UpdateInfo(
         val versionCode: Int,
         val versionName: String,
@@ -41,16 +44,21 @@ object SkriFlixUpdater {
         val notes: String,
     )
 
-    fun checkForUpdates(activity: AppCompatActivity) {
-        if (checkedThisSession) return
-        checkedThisSession = true
+    fun checkForUpdates(activity: AppCompatActivity, force: Boolean = false) {
+        if ((!force && checkedThisSession) || inFlight) return
+        inFlight = true
 
         activity.lifecycleScope.launch {
-            val info = withContext(Dispatchers.IO) { fetchLatestInfo() } ?: return@launch
-            if (info.versionCode <= BuildConfig.VERSION_CODE) return@launch
-            if (activity.isFinishing || activity.isDestroyed) return@launch
+            try {
+                val info = withContext(Dispatchers.IO) { fetchLatestInfo() } ?: return@launch
+                checkedThisSession = true
+                if (info.versionCode <= BuildConfig.VERSION_CODE) return@launch
+                if (activity.isFinishing || activity.isDestroyed) return@launch
 
-            showUpdateDialog(activity, info)
+                showUpdateDialog(activity, info)
+            } finally {
+                inFlight = false
+            }
         }
     }
 
