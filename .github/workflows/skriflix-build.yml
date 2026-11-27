@@ -50,7 +50,7 @@ jobs:
         run: |
           REL_TAG="skriflix-${{ steps.resolve.outputs.tag }}"
           echo "rel_tag=$REL_TAG" >> "$GITHUB_OUTPUT"
-          if gh release view "$REL_TAG" >/dev/null 2>&1; then
+          if gh release view "$REL_TAG" --repo "${{ github.repository }}" >/dev/null 2>&1; then
             echo "exists=true" >> "$GITHUB_OUTPUT"
           else
             echo "exists=false" >> "$GITHUB_OUTPUT"
@@ -111,7 +111,7 @@ jobs:
               "package_id": "net.skriflix.app",
               "sha256": os.environ["SHA"],
               "file_size": os.path.getsize("build/publish/SkriFlix.apk"),
-              "built_at": datetime.datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ"),
+              "built_at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
           }
           with open("build/publish/release-meta.json", "w") as f:
               json.dump(meta, f, indent=2)
@@ -129,10 +129,8 @@ jobs:
         run: |
           REL_TAG="${{ steps.check_rel.outputs.rel_tag }}"
           VER="${{ steps.resolve.outputs.version }}"
-          if gh release view "$REL_TAG" >/dev/null 2>&1; then
-            gh release upload "$REL_TAG" build/publish/* --clobber
+          if gh release view "$REL_TAG" --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            gh release upload "$REL_TAG" build/publish/* --repo "${{ github.repository }}" --clobber
           else
-            gh release create "$REL_TAG" build/publish/* \
-              --title "SkriFlix Android v${VER}" \
-              --notes "Compilación automática de SkriFlix Android (net.skriflix.app) basada en Jellyfin Android ${{ steps.resolve.outputs.tag }}."
+            gh release create "$REL_TAG" build/publish/*               --repo "${{ github.repository }}"               --target "${{ github.sha }}"               --title "SkriFlix Android v${VER}"               --notes "Compilación automática de SkriFlix Android (net.skriflix.app) basada en Jellyfin Android ${{ steps.resolve.outputs.tag }}."
           fi
