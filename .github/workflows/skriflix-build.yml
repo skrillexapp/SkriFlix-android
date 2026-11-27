@@ -34,10 +34,13 @@ jobs:
           if [ -z "$TAG" ] || [ "$TAG" = "latest" ]; then
             TAG=$(curl -fsSL -H "Accept: application/vnd.github+json" https://api.github.com/repos/jellyfin/jellyfin-android/releases/latest | python3 -c "import sys,json; print(json.load(sys.stdin)['tag_name'])")
           fi
-          echo "Resolved upstream tag: $TAG"
+          REV=$(tr -d '[:space:]' < /tmp/skriflix/revision.txt)
           VER="${TAG#v}"
+          FULL_VER="${VER}.${REV}"
+          echo "Resolved upstream tag: $TAG -> SkriFlix v${FULL_VER}"
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "version=$VER" >> "$GITHUB_OUTPUT"
+          echo "full_version=$FULL_VER" >> "$GITHUB_OUTPUT"
 
           git remote remove upstream 2>/dev/null || true
           git remote add upstream https://github.com/jellyfin/jellyfin-android.git
@@ -48,7 +51,7 @@ jobs:
       - name: Check if release already exists for scheduled run
         id: check_rel
         run: |
-          REL_TAG="skriflix-${{ steps.resolve.outputs.tag }}"
+          REL_TAG="skriflix-v${{ steps.resolve.outputs.full_version }}"
           echo "rel_tag=$REL_TAG" >> "$GITHUB_OUTPUT"
           if gh release view "$REL_TAG" --repo "${{ github.repository }}" >/dev/null 2>&1; then
             echo "exists=true" >> "$GITHUB_OUTPUT"
@@ -58,7 +61,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Apply SkriFlix branding, auto-server & local updater
+      - name: Apply SkriFlix branding, animated splash, server lock & local updater
         if: ${{ github.event_name == 'workflow_dispatch' || steps.check_rel.outputs.exists == 'false' }}
         run: |
           cp -r /tmp/skriflix ./skriflix
@@ -95,7 +98,7 @@ jobs:
           APK_SRC=$(find app/build/outputs/apk/libre/release -name "*.apk" | head -n 1)
           test -n "$APK_SRC" && test -f "$APK_SRC"
           cp "$APK_SRC" build/publish/SkriFlix.apk
-          cp "$APK_SRC" "build/publish/SkriFlix-v${{ steps.resolve.outputs.version }}.apk"
+          cp "$APK_SRC" "build/publish/SkriFlix-v${{ steps.resolve.outputs.full_version }}.apk"
           sha256sum build/publish/SkriFlix.apk | awk '{print $1}' > build/publish/SkriFlix.apk.sha256
           SHA=$(cat build/publish/SkriFlix.apk.sha256)
           VLINE=$(cat app/build/version.txt | tr -d '\r\n')
@@ -120,7 +123,7 @@ jobs:
         env:
           TAG: ${{ steps.resolve.outputs.tag }}
           REL_TAG: ${{ steps.check_rel.outputs.rel_tag }}
-          VER: ${{ steps.resolve.outputs.version }}
+          VER: ${{ steps.resolve.outputs.full_version }}
 
       - name: Publish GitHub Release
         if: ${{ github.event_name == 'workflow_dispatch' || steps.check_rel.outputs.exists == 'false' }}
@@ -128,9 +131,14 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           REL_TAG="${{ steps.check_rel.outputs.rel_tag }}"
-          VER="${{ steps.resolve.outputs.version }}"
+          VER="${{ steps.resolve.outputs.full_version }}"
+          NOTES=$(printf '• Nuevo inicio animado con el logo oficial de SkriFlix\n• Servidor local exclusivo (sin opciones para cambiar o configurar servidor)\n• Pantalla "Servidor no disponible" con botón Reintentar e indicaciones de conexión al Wi-Fi SkriFlix')
           if gh release view "$REL_TAG" --repo "${{ github.repository }}" >/dev/null 2>&1; then
             gh release upload "$REL_TAG" build/publish/* --repo "${{ github.repository }}" --clobber
           else
-            gh release create "$REL_TAG" build/publish/*               --repo "${{ github.repository }}"               --target "${{ github.sha }}"               --title "SkriFlix Android v${VER}"               --notes "Compilación automática de SkriFlix Android (net.skriflix.app) basada en Jellyfin Android ${{ steps.resolve.outputs.tag }}."
+            gh release create "$REL_TAG" build/publish/* \
+              --repo "${{ github.repository }}" \
+              --target "${{ github.sha }}" \
+              --title "SkriFlix Android v${VER}" \
+              --notes "$NOTES"
           fi
