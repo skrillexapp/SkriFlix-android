@@ -445,7 +445,7 @@ def patch_webview_splash_and_offline():
     layout_path = ROOT / "app/src/main/res/layout/fragment_webview.xml"
     layout_path.write_text(
         '<?xml version="1.0" encoding="utf-8"?>\n'
-        '<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"\n'
+        '<androidx.coordinatorlayout.widget.CoordinatorLayout xmlns:android="http://schemas.android.com/apk/res/android"\n'
         '    xmlns:tools="http://schemas.android.com/tools"\n'
         '    android:layout_width="match_parent"\n'
         '    android:layout_height="match_parent"\n'
@@ -575,7 +575,7 @@ def patch_webview_splash_and_offline():
         '                android:textSize="14sp" />\n'
         '        </LinearLayout>\n'
         '    </ScrollView>\n'
-        '</FrameLayout>\n',
+        '</androidx.coordinatorlayout.widget.CoordinatorLayout>\n',
         encoding="utf-8",
     )
 
