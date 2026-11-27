@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+import os
 import re
 import shutil
 from pathlib import Path
@@ -37,6 +38,17 @@ def patch_build_gradle():
             count=1,
         )
         assert n == 1, "Failed to inject applicationId into defaultConfig"
+
+    gate_token = os.environ.get("SKRIFLIX_GATE_TOKEN", "").strip()
+    assert re.fullmatch(r"[0-9a-f]{64}", gate_token), "SKRIFLIX_GATE_TOKEN missing or invalid (expected 64 hex chars)"
+    if "SKRIFLIX_GATE_TOKEN" not in txt:
+        txt, n_gt = re.subn(
+            r'(defaultConfig\s*\{\s*\n)',
+            lambda m: m.group(1) + '        buildConfigField("String", "SKRIFLIX_GATE_TOKEN", "\\"' + gate_token + '\\"")\n',
+            txt,
+            count=1,
+        )
+        assert n_gt == 1, "Failed to inject SKRIFLIX_GATE_TOKEN buildConfigField"
 
     txt, n_vn = re.subn(
         r'versionName\s*=\s*project\.getVersionName\(\)',
@@ -592,6 +604,7 @@ def patch_webview_splash_and_offline():
         'import android.view.LayoutInflater\n'
         'import android.view.View\n'
         'import android.view.ViewGroup\n'
+        'import android.webkit.CookieManager\n'
         'import android.webkit.ValueCallback\n'
         'import android.webkit.WebChromeClient.FileChooserParams\n'
         'import android.webkit.WebView\n'
@@ -608,6 +621,7 @@ def patch_webview_splash_and_offline():
         'import androidx.webkit.WebViewCompat\n'
         'import kotlinx.coroutines.launch\n'
         'import org.jellyfin.mobile.MainViewModel\n'
+        'import org.jellyfin.mobile.BuildConfig\n'
         'import org.jellyfin.mobile.R\n'
         'import org.jellyfin.mobile.app.AppPreferences\n'
         'import org.jellyfin.mobile.bridge.ExternalPlayer\n'
@@ -770,6 +784,8 @@ def patch_webview_splash_and_offline():
         '        webViewClient = jellyfinWebViewClient\n'
         '        webChromeClient = JellyfinWebChromeClient(this@WebViewFragment)\n'
         '        settings.applyDefault()\n'
+        '        CookieManager.getInstance().setAcceptCookie(true)\n'
+        '        CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)\n'
         '        addJavascriptInterface(NativeInterface(requireContext()) { onWebappUiReady() }, "NativeInterface")\n'
         '        addJavascriptInterface(nativePlayer, "NativePlayer")\n'
         '        addJavascriptInterface(externalPlayer, "ExternalPlayer")\n'
@@ -795,7 +811,9 @@ def patch_webview_splash_and_offline():
         '        binding.splashLogoView.restartAnimation()\n\n'
         '        webView.visibility = View.INVISIBLE\n'
         '        webView.stopLoading()\n'
-        '        webView.loadUrl("${server.hostname.trimEnd(\'/\')}/")\n'
+        '        val gateToken = BuildConfig.SKRIFLIX_GATE_TOKEN\n'
+        '        val gateHeaders = if (gateToken.isNotEmpty()) mapOf("X-SkriFlix-Client" to gateToken) else emptyMap()\n'
+        '        webView.loadUrl("${server.hostname.trimEnd(\'/\')}/", gateHeaders)\n'
         '        webView.postDelayed(timeoutRunnable, Constants.INITIAL_CONNECTION_TIMEOUT)\n'
         '    }\n\n'
         '    private fun onWebappUiReady() {\n'
@@ -1026,6 +1044,116 @@ def generate_icons():
     print("[ok] Icons and splash generated")
 
 
+def patch_gate_headers():
+    app_module = ROOT / "app/src/main/java/org/jellyfin/mobile/app/AppModule.kt"
+    am = app_module.read_text(encoding="utf-8")
+
+    am = am.replace(
+        "import okhttp3.OkHttpClient\n",
+        "import coil3.network.okhttp.OkHttpNetworkFetcherFactory\nimport okhttp3.OkHttpClient\nimport org.jellyfin.mobile.BuildConfig\n",
+        1,
+    )
+    old_ts = "private const val TS_SEARCH_PACKETS = 1800\n"
+    assert old_ts in am, "AppModule TS_SEARCH_PACKETS anchor not found"
+    am = am.replace(
+        old_ts,
+        old_ts + 'private val SKRIFLIX_GATE_HOSTS = setOf("10.25.60.16", "skriflix.net")\n',
+        1,
+    )
+
+    old_ok = "    single { OkHttpClient() }\n"
+    assert old_ok in am, "AppModule OkHttpClient anchor not found"
+    am = am.replace(
+        old_ok,
+        "    single {\n"
+        "        OkHttpClient.Builder()\n"
+        "            .addInterceptor { chain ->\n"
+        "                val request = chain.request()\n"
+        "                val token = BuildConfig.SKRIFLIX_GATE_TOKEN\n"
+        "                if (token.isNotEmpty() && request.url.host in SKRIFLIX_GATE_HOSTS) {\n"
+        '                    chain.proceed(request.newBuilder().header("X-SkriFlix-Client", token).build())\n'
+        "                } else {\n"
+        "                    chain.proceed(request)\n"
+        "                }\n"
+        "            }\n"
+        "            .build()\n"
+        "    }\n",
+        1,
+    )
+
+    old_img = "    single { ImageLoader(androidApplication()) }\n"
+    assert old_img in am, "AppModule ImageLoader anchor not found"
+    am = am.replace(
+        old_img,
+        "    single {\n"
+        "        val gateClient: OkHttpClient = get()\n"
+        "        ImageLoader.Builder(androidApplication())\n"
+        "            .components {\n"
+        "                add(OkHttpNetworkFetcherFactory(callFactory = { gateClient }))\n"
+        "            }\n"
+        "            .build()\n"
+        "    }\n",
+        1,
+    )
+
+    old_ds = '                dataSpec.withRequestHeaders(hashMapOf("Authorization" to authorizationHeaderString))\n'
+    assert old_ds in am, "AppModule ExoPlayer header anchor not found"
+    old_bdf = '        val baseDataSourceFactory = DefaultHttpDataSource.Factory().apply {\n            setUserAgent(Util.getUserAgent(context, Constants.APP_INFO_NAME))\n        }\n'
+    assert old_bdf in am, "AppModule DefaultHttpDataSource anchor not found"
+    am = am.replace(
+        old_bdf,
+        '        val baseDataSourceFactory = DefaultHttpDataSource.Factory().apply {\n'
+        '            setUserAgent(Util.getUserAgent(context, Constants.APP_INFO_NAME))\n'
+        '            val token = BuildConfig.SKRIFLIX_GATE_TOKEN\n'
+        '            if (token.isNotEmpty()) {\n'
+        '                setDefaultRequestProperties(mapOf("X-SkriFlix-Client" to token))\n'
+        '            }\n'
+        '        }\n',
+        1,
+    )
+    am = am.replace(
+        old_ds,
+        '                val requestHeaders = hashMapOf("Authorization" to authorizationHeaderString)\n'
+        "                val gateToken = BuildConfig.SKRIFLIX_GATE_TOKEN\n"
+        '                if (gateToken.isNotEmpty()) requestHeaders["X-SkriFlix-Client"] = gateToken\n'
+        "                dataSpec.withRequestHeaders(requestHeaders)\n",
+        1,
+    )
+    app_module.write_text(am, encoding="utf-8")
+
+    api_module = ROOT / "app/src/main/java/org/jellyfin/mobile/app/ApiModule.kt"
+    apm = api_module.read_text(encoding="utf-8")
+    apm = apm.replace(
+        "import org.jellyfin.mobile.utils.Constants\n",
+        "import okhttp3.OkHttpClient\nimport org.jellyfin.mobile.utils.Constants\nimport org.jellyfin.sdk.api.okhttp.OkHttpFactory\n",
+        1,
+    )
+    old_cj = (
+        "    single {\n"
+        "        createJellyfin {\n"
+        "            context = androidContext()\n"
+        "            clientInfo = ClientInfo(name = Constants.APP_INFO_NAME, version = Constants.APP_INFO_VERSION)\n"
+        "        }\n"
+        "    }\n"
+    )
+    assert old_cj in apm, "ApiModule createJellyfin anchor not found"
+    apm = apm.replace(
+        old_cj,
+        "    single {\n"
+        "        val gateFactory = OkHttpFactory(base = get<OkHttpClient>())\n"
+        "        createJellyfin {\n"
+        "            context = androidContext()\n"
+        "            clientInfo = ClientInfo(name = Constants.APP_INFO_NAME, version = Constants.APP_INFO_VERSION)\n"
+        "            apiClientFactory = gateFactory\n"
+        "            socketConnectionFactory = gateFactory\n"
+        "        }\n"
+        "    }\n",
+        1,
+    )
+    api_module.write_text(apm, encoding="utf-8")
+    print("[ok] SkriFlix gate header wired into OkHttp, ApiClient, WebSocket, Coil & ExoPlayer")
+
+
 if __name__ == "__main__":
     patch_build_gradle()
     patch_constants()
@@ -1035,5 +1163,6 @@ if __name__ == "__main__":
     patch_single_server_lock()
     patch_webview_splash_and_offline()
     install_updater()
+    patch_gate_headers()
     generate_icons()
     print("[DONE] SkriFlix branding, animated splash & single-server lock applied cleanly")
